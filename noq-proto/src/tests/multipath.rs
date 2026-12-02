@@ -2327,6 +2327,10 @@ fn gated_server_reveals_nothing_until_opened() -> TestResult {
     // Opening the gate advertises the server's address; traversal then works.
     pair.open_nat_traversal_gate(Server);
     assert!(!pair.conn(Server).is_nat_traversal_gated());
+    assert_matches!(
+        pair.poll(Server),
+        Some(Event::NatTraversal(n0_nat_traversal::Event::GateOpened))
+    );
     pair.drive();
     let event = pair.poll(Client).expect("should have event");
     assert_matches!(
@@ -2372,6 +2376,10 @@ fn gated_client_refuses_rounds_until_opened() -> TestResult {
     assert_matches!(pair.poll(Server), None);
 
     pair.open_nat_traversal_gate(Client);
+    assert_matches!(
+        pair.poll(Client),
+        Some(Event::NatTraversal(n0_nat_traversal::Event::GateOpened))
+    );
     pair.initiate_nat_traversal_round(Client)?;
     pair.drive();
     let event = pair.poll(Client).expect("should have event");

@@ -7308,6 +7308,8 @@ impl Connection {
             .pending
             .add_address
             .extend(advertised);
+        self.events
+            .push_back(Event::NatTraversal(n0_nat_traversal::Event::GateOpened));
     }
 
     /// Whether the handshake is considered **confirmed**.
