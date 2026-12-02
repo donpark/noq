@@ -2292,6 +2292,89 @@ fn test_simple_nat_traveral_opens_path() -> TestResult {
     Ok(())
 }
 
+/// A gated server reveals no address and ignores REACH_OUT until the gate opens.
+#[test]
+fn gated_server_reveals_nothing_until_opened() -> TestResult {
+    let _guard = subscribe();
+    let mut pair = ConnPair::builder()
+        .enable_multipath()
+        .enable_nat_traversal()
+        .gate_nat_traversal(Server)
+        .with_routes(SimpleFirewallRouting::new())
+        .connect();
+    assert!(pair.conn(Server).is_nat_traversal_gated());
+    assert!(!pair.conn(Client).is_nat_traversal_gated());
+
+    pair.add_nat_traversal_address(Server, SimpleFirewallRouting::SERVER_FW_ADDR)?;
+    pair.add_nat_traversal_address(Client, SimpleFirewallRouting::CLIENT_FW_ADDR)?;
+    pair.drive();
+
+    // No ADD_ADDRESS reached the client.
+    assert_matches!(pair.poll(Client), None);
+    assert!(pair.get_remote_nat_traversal_addresses(Client)?.is_empty());
+
+    // The client's REACH_OUT is ignored: the server sends no probe, no path opens.
+    pair.initiate_nat_traversal_round(Client)?;
+    pair.drive();
+    assert_matches!(pair.poll(Client), None);
+    assert_matches!(pair.poll(Server), None);
+
+    // Opening the gate advertises the server's address; traversal then works.
+    pair.open_nat_traversal_gate(Server);
+    assert!(!pair.conn(Server).is_nat_traversal_gated());
+    pair.drive();
+    let event = pair.poll(Client).expect("should have event");
+    assert_matches!(
+        event,
+        Event::NatTraversal(n0_nat_traversal::Event::AddressAdded(_))
+    );
+    pair.initiate_nat_traversal_round(Client)?;
+    pair.drive();
+    let event = pair.poll(Client).expect("should have event");
+    assert_matches!(event, Event::Path(PathEvent::Established { .. }));
+    let event = pair.poll(Server).expect("should have event");
+    assert_matches!(event, Event::Path(PathEvent::Established { .. }));
+
+    Ok(())
+}
+
+/// A gated client refuses to start nat traversal rounds until the gate opens.
+#[test]
+fn gated_client_refuses_rounds_until_opened() -> TestResult {
+    let _guard = subscribe();
+    let mut pair = ConnPair::builder()
+        .enable_multipath()
+        .enable_nat_traversal()
+        .gate_nat_traversal(Client)
+        .with_routes(SimpleFirewallRouting::new())
+        .connect();
+
+    pair.add_nat_traversal_address(Server, SimpleFirewallRouting::SERVER_FW_ADDR)?;
+    pair.add_nat_traversal_address(Client, SimpleFirewallRouting::CLIENT_FW_ADDR)?;
+    pair.drive();
+    let event = pair.poll(Client).expect("should have event");
+    assert_matches!(
+        event,
+        Event::NatTraversal(n0_nat_traversal::Event::AddressAdded(_))
+    );
+
+    assert_matches!(
+        pair.initiate_nat_traversal_round(Client),
+        Err(n0_nat_traversal::Error::Gated)
+    );
+    pair.drive();
+    assert_matches!(pair.poll(Client), None);
+    assert_matches!(pair.poll(Server), None);
+
+    pair.open_nat_traversal_gate(Client);
+    pair.initiate_nat_traversal_round(Client)?;
+    pair.drive();
+    let event = pair.poll(Client).expect("should have event");
+    assert_matches!(event, Event::Path(PathEvent::Established { .. }));
+
+    Ok(())
+}
+
 /// Test that a PATH_CHALLENGE is added to a PATH_RESPONSE for NAT traversal.
 #[test]
 fn test_simple_nat_traversal_challenge_with_response() -> TestResult {

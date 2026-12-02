@@ -130,6 +130,10 @@ pub enum Error {
     /// Attempted to initiate NAT traversal on a closed, or closing connection.
     #[error("The connection is already closed")]
     Closed,
+    /// Nat traversal is gated on this connection, see
+    /// [`TransportConfig::nat_traversal_gated`](crate::TransportConfig::nat_traversal_gated).
+    #[error("Nat traversal is gated")]
+    Gated,
 }
 
 /// Event emitted when the client receives ADD_ADDRESS or REMOVE_ADDRESS frames.
@@ -234,6 +238,20 @@ impl State {
                 Ok(None)
             }
             Self::ServerSide(server_state) => Ok(server_state.remove_local_address(&address)),
+        }
+    }
+
+    /// The `ADD_ADDRESS` frames advertising every current local address.
+    ///
+    /// Empty unless this is the server side of a connection that negotiated the extension.
+    pub(crate) fn local_add_address_frames(&self) -> Vec<AddAddress> {
+        match self {
+            Self::ServerSide(server_state) => server_state
+                .local_addresses
+                .iter()
+                .map(|(address, id)| AddAddress::new((address.ip(), address.port()), *id))
+                .collect(),
+            Self::NotNegotiated | Self::ClientSide(_) => Vec::new(),
         }
     }
 
