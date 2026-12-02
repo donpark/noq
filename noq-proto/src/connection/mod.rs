@@ -311,6 +311,8 @@ pub struct Connection {
 
     /// State for n0's (<https://n0.computer>) nat traversal protocol.
     n0_nat_traversal: n0_nat_traversal::State,
+    /// Whether nat traversal is gated, see [`TransportConfig::nat_traversal_gated`].
+    nat_traversal_gated: bool,
     qlog: QlogSink,
 }
 
@@ -372,6 +374,7 @@ impl Connection {
         #[cfg(test)]
         let crypto_state = crypto_state.with_key_phase_size(config.initial_key_phase_size);
 
+        let nat_traversal_gated = config.nat_traversal_gated;
         let mut this = Self {
             endpoint_config,
             crypto_state,
@@ -441,6 +444,7 @@ impl Connection {
             abandoned_paths: Default::default(),
 
             n0_nat_traversal: Default::default(),
+            nat_traversal_gated,
             qlog,
         };
         if path_validated {
@@ -5562,6 +5566,11 @@ impl Connection {
                         ));
                     }
                 }
+                Frame::ReachOut(reach_out) if self.nat_traversal_gated => {
+                    // Probing the addresses in this frame would reveal our IP address
+                    // to a peer the application has not authorized yet.
+                    trace!(?reach_out, "ignoring REACH_OUT: nat traversal gated");
+                }
                 Frame::ReachOut(reach_out) => {
                     let ipv6 = self.is_ipv6();
                     let server_state = match self.n0_nat_traversal.server_side_mut() {
@@ -7198,7 +7207,9 @@ impl Connection {
         &mut self,
         address: SocketAddr,
     ) -> Result<(), n0_nat_traversal::Error> {
-        if let Some(added) = self.n0_nat_traversal.add_local_address(address)? {
+        if let Some(added) = self.n0_nat_traversal.add_local_address(address)?
+            && !self.nat_traversal_gated
+        {
             self.spaces[SpaceId::Data].pending.add_address.insert(added);
         };
         Ok(())
@@ -7211,7 +7222,9 @@ impl Connection {
         &mut self,
         address: SocketAddr,
     ) -> Result<(), n0_nat_traversal::Error> {
-        if let Some(removed) = self.n0_nat_traversal.remove_local_address(address)? {
+        if let Some(removed) = self.n0_nat_traversal.remove_local_address(address)?
+            && !self.nat_traversal_gated
+        {
             self.spaces[SpaceId::Data]
                 .pending
                 .remove_address
@@ -7255,6 +7268,9 @@ impl Connection {
         if self.state.is_closed() {
             return Err(n0_nat_traversal::Error::Closed);
         }
+        if self.nat_traversal_gated {
+            return Err(n0_nat_traversal::Error::Gated);
+        }
 
         let ipv6 = self.is_ipv6();
         let client_state = self.n0_nat_traversal.client_side_mut()?;
@@ -7274,6 +7290,30 @@ impl Connection {
             .append(&mut reach_out_frames);
 
         Ok(probed_addrs)
+    }
+
+    /// Whether nat traversal is still gated on this connection.
+    ///
+    /// See [`TransportConfig::nat_traversal_gated`].
+    pub fn is_nat_traversal_gated(&self) -> bool {
+        self.nat_traversal_gated
+    }
+
+    /// Opens the nat traversal gate, see [`TransportConfig::nat_traversal_gated`].
+    ///
+    /// A server advertises its current local addresses (queues `ADD_ADDRESS` frames) and
+    /// starts answering `REACH_OUT` frames; a client may start nat traversal rounds. Does
+    /// nothing if the gate is already open. A gate can not be closed again.
+    pub fn open_nat_traversal_gate(&mut self) {
+        if !self.nat_traversal_gated {
+            return;
+        }
+        self.nat_traversal_gated = false;
+        let advertised = self.n0_nat_traversal.local_add_address_frames();
+        self.spaces[SpaceId::Data]
+            .pending
+            .add_address
+            .extend(advertised);
     }
 
     /// Whether the handshake is considered **confirmed**.
