@@ -638,6 +638,15 @@ impl ConnPairBuilder {
         self
     }
 
+    /// Starts nat traversal gated on one side, see [`TransportConfig::nat_traversal_gated`].
+    pub(super) fn gate_nat_traversal(mut self, side: Side) -> Self {
+        match side {
+            Side::Server => self.server_transport_cfg.nat_traversal_gated(true),
+            Side::Client => self.client_transport_cfg.nat_traversal_gated(true),
+        };
+        self
+    }
+
     /// Sets an explicit [`ServerConfig`].
     ///
     /// Note this means the [`Self::server_transport_cfg`] will be unused.
@@ -1155,6 +1164,10 @@ impl ConnPair {
     ) -> Result<Vec<SocketAddr>, n0_nat_traversal::Error> {
         let now = self.pair.time;
         self.conn_mut(side).initiate_nat_traversal_round(now)
+    }
+
+    pub(super) fn open_nat_traversal_gate(&mut self, side: Side) {
+        self.conn_mut(side).open_nat_traversal_gate()
     }
 
     pub(crate) fn handle_network_change(
