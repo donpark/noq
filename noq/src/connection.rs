@@ -980,6 +980,24 @@ impl Connection {
         conn.inner.remove_nat_traversal_address(address)
     }
 
+    /// Whether nat traversal is still gated on this connection
+    ///
+    /// See [`TransportConfig::nat_traversal_gated`](crate::TransportConfig::nat_traversal_gated).
+    pub fn is_nat_traversal_gated(&self) -> bool {
+        let conn = self.0.lock_without_waking("is_nat_traversal_gated");
+        conn.inner.is_nat_traversal_gated()
+    }
+
+    /// Opens the nat traversal gate
+    ///
+    /// A server advertises its local addresses and starts answering `REACH_OUT` frames; a
+    /// client may start nat traversal rounds. See
+    /// [`TransportConfig::nat_traversal_gated`](crate::TransportConfig::nat_traversal_gated).
+    pub fn open_nat_traversal_gate(&self) {
+        let mut conn = self.0.lock_and_wake("open_nat_traversal_gate");
+        conn.inner.open_nat_traversal_gate()
+    }
+
     /// Get the current local nat traversal addresses
     pub fn get_local_nat_traversal_addresses(
         &self,

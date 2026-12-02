@@ -70,6 +70,7 @@ pub struct TransportConfig {
     pub(crate) default_path_keep_alive_interval: Option<Duration>,
 
     pub(crate) max_remote_nat_traversal_addresses: Option<NonZeroU8>,
+    pub(crate) nat_traversal_gated: bool,
     pub(crate) server_handshake_migration: bool,
 
     #[cfg(feature = "qlog")]
@@ -478,6 +479,25 @@ impl TransportConfig {
         self
     }
 
+    /// Starts every connection with n0's nat traversal gated.
+    ///
+    /// Defaults to `false`.
+    ///
+    /// While a connection is gated it neither reveals nor probes IP addresses for nat
+    /// traversal: a server sends no `ADD_ADDRESS` frames and ignores received `REACH_OUT`
+    /// frames, and a client refuses to start nat traversal rounds. Local addresses added in
+    /// the meantime are remembered. Open the gate per connection with
+    /// [`Connection::open_nat_traversal_gate`](crate::Connection::open_nat_traversal_gate),
+    /// e.g. once the application has authorized the peer; a server then advertises its
+    /// current addresses.
+    ///
+    /// This lets an application keep its IP addresses from peers it does not trust while
+    /// still accepting their connections over a relay.
+    pub fn nat_traversal_gated(&mut self, gated: bool) -> &mut Self {
+        self.nat_traversal_gated = gated;
+        self
+    }
+
     /// Sets whether the server is allowed to migrate once during the handshake.
     ///
     /// **Enabling this is not RFC9000 compliant.**
@@ -614,6 +634,7 @@ impl Default for TransportConfig {
 
             // nat traversal disabled by default
             max_remote_nat_traversal_addresses: None,
+            nat_traversal_gated: false,
             server_handshake_migration: false,
 
             #[cfg(feature = "qlog")]
@@ -657,6 +678,7 @@ impl fmt::Debug for TransportConfig {
             default_path_max_idle_timeout,
             default_path_keep_alive_interval,
             max_remote_nat_traversal_addresses,
+            nat_traversal_gated,
             server_handshake_migration,
             #[cfg(feature = "qlog")]
             qlog_factory,
@@ -709,6 +731,7 @@ impl fmt::Debug for TransportConfig {
                 "max_remote_nat_traversal_addresses",
                 max_remote_nat_traversal_addresses,
             )
+            .field("nat_traversal_gated", nat_traversal_gated)
             .field("server_handshake_migration", server_handshake_migration);
         #[cfg(feature = "qlog")]
         s.field("qlog_factory", &qlog_factory.is_some());
