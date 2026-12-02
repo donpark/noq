@@ -143,6 +143,11 @@ pub enum Event {
     AddressAdded(SocketAddr),
     /// A REMOVE_ADDRESS frame was received.
     AddressRemoved(SocketAddr),
+    /// The local nat traversal gate was opened, see
+    /// [`TransportConfig::nat_traversal_gated`](crate::TransportConfig::nat_traversal_gated).
+    ///
+    /// A client may now start nat traversal rounds.
+    GateOpened,
 }
 
 /// State kept for n0's nat traversal
