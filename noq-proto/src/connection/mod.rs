@@ -769,6 +769,13 @@ impl Connection {
             }
         }
 
+        // Nothing sent on an abandoned path can be acknowledged on it any more, and it gets no
+        // tail-loss probes, so its in-flight packets would wait for the path's discard: 3 PTO
+        // after the peer's PATH_ABANDON, which after a network change kept a stream's tail
+        // from the peer for 1.8 s. Send their frames again on the paths still open now; a
+        // packet that did arrive costs a duplicate. (idfon fork, 2026-12-04.)
+        self.declare_in_flight_lost(path_id, now);
+
         // Set the loss detection timer again, as now it should only be set
         // for time-based loss detection, not tail-loss probes, but currently it
         // could still be set to a tail-loss probe.
@@ -3421,9 +3428,9 @@ impl Connection {
         );
     }
 
-    /// Drops the path state, declaring any remaining in-flight packets as lost
-    fn discard_path(&mut self, path_id: PathId, now: Instant) {
-        trace!(%path_id, "dropping path state");
+    /// Declares every packet still in flight on `path_id` lost, so their frames go out
+    /// again on the paths still open.
+    fn declare_in_flight_lost(&mut self, path_id: PathId, now: Instant) {
         let path = self.path_data(path_id);
         let in_flight_mtu_probe = path.mtud.in_flight_mtu_probe();
 
@@ -3457,6 +3464,13 @@ impl Connection {
                 size_of_lost_packets,
             );
         }
+    }
+
+    /// Drops the path state, declaring any remaining in-flight packets as lost
+    fn discard_path(&mut self, path_id: PathId, now: Instant) {
+        trace!(%path_id, "dropping path state");
+        // What was sent after the abandon, such as a PATH_ABANDON on the path itself.
+        self.declare_in_flight_lost(path_id, now);
         // Before removing the path, we fetch the final path stats via `Self::path_stats`.
         // This ensures snapshot values (like rtt) are properly updated.
         let path_stats = self.path_stats(path_id).unwrap_or_default();
