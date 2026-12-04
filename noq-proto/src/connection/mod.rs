@@ -4546,11 +4546,18 @@ impl Connection {
             // schedule such a packet. We should also fix this some day. This makes us
             // vulnerable to an attacker faking a migration at the right time and then we'd
             // be unable to send the CONNECTION_CLOSE to the real remote.
+            //
+            // The packet that closed the connection gets its CONNECTION_CLOSE even on an
+            // unvalidated path: a server rejecting a ClientHello that spans two Initials
+            // (a hybrid post-quantum key share) has not validated the client yet, and the
+            // client would otherwise wait out its idle timeout (n0-computer/noq#892). The
+            // anti-amplification limit still caps that send.
             if self
                 .paths
                 .get(&path_id)
                 .map(|p| {
-                    p.data.validated && p.data.network_path.is_probably_same_path(&network_path)
+                    (p.data.validated || !was_closed)
+                        && p.data.network_path.is_probably_same_path(&network_path)
                 })
                 .unwrap_or(false)
             {
