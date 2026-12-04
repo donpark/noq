@@ -3146,12 +3146,14 @@ impl Connection {
             return false;
         }
 
+        let mut spurious = 0;
         for range in ack.iter() {
             let spurious_losses: Vec<u64> = lost_packets
                 .range(range.clone())
                 .map(|(&pn, _info)| pn)
                 .collect();
 
+            spurious += spurious_losses.len() as u64;
             for pn in spurious_losses {
                 lost_packets.remove(&pn);
             }
@@ -3161,7 +3163,9 @@ impl Connection {
         // then we have raised a spurious congestion event in the past.
         // We cannot conclude when there are remaining packets,
         // but future ACK frames might indicate a spurious loss detection.
-        lost_packets.is_empty()
+        let all_spurious = lost_packets.is_empty();
+        self.path_stats.get_mut(path).spurious_lost_packets += spurious;
+        all_spurious
     }
 
     /// Drain lost packets that we reasonably think will never arrive
