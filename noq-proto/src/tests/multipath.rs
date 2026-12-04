@@ -1037,6 +1037,89 @@ fn network_change_multipath_no_hint_replaces_path() -> TestResult {
     Ok(())
 }
 
+/// Steps `pair` until `side` reads stream `s` or the other side discards path 0, and
+/// returns which came first: `true` when the data arrived first.
+fn data_beats_discard(pair: &mut ConnPair, side: crate::Side, s: crate::StreamId) -> bool {
+    let other = match side {
+        Client => Server,
+        Server => Client,
+    };
+    for _ in 0..500 {
+        pair.step();
+        while let Some(event) = pair.poll(side) {
+            if matches!(event, Event::Stream(StreamEvent::Opened { dir: Dir::Uni })) {
+                assert_matches!(pair.streams(side).accept(Dir::Uni), Some(stream) if stream == s);
+                return true;
+            }
+        }
+        while let Some(event) = pair.poll(other) {
+            if matches!(event, Event::Path(PathEvent::Discarded { id: PathId::ZERO, .. })) {
+                return false;
+            }
+        }
+    }
+    panic!("neither the data nor the discard came");
+}
+
+/// Data the client had in flight on a path its network change killed goes out again
+/// on the replacement path once the path is abandoned, not 3 PTO after the server's
+/// PATH_ABANDON comes back: nothing on that path can be acknowledged any more.
+#[test]
+fn network_change_resends_in_flight_data_on_abandon() -> TestResult {
+    let _guard = subscribe();
+    let mut pair = ConnPair::builder()
+        .enable_multipath()
+        .with_latency(Duration::from_millis(50))
+        .connect();
+    pair.drive();
+    while pair.poll(Client).is_some() {}
+    while pair.poll(Server).is_some() {}
+
+    let s = pair.streams(Client).open(Dir::Uni).unwrap();
+    pair.send_stream(Client, s).write(b"sent as the path died")?;
+    pair.send_stream(Client, s).finish()?;
+    // Path 0 carries it and loses it.
+    pair.blackhole_step(true, false);
+
+    pair.routes.as_basic_mut().passive_migration(Client);
+    pair.handle_network_change(Client, None);
+
+    assert!(
+        data_beats_discard(&mut pair, Server, s),
+        "the data waited for the dead path's discard"
+    );
+    Ok(())
+}
+
+/// The server, told by PATH_ABANDON that the client's old path is gone, sends what it
+/// had in flight there again at once.
+#[test]
+fn remote_abandon_resends_in_flight_data() -> TestResult {
+    let _guard = subscribe();
+    let mut pair = ConnPair::builder()
+        .enable_multipath()
+        .with_latency(Duration::from_millis(50))
+        .connect();
+    pair.drive();
+    while pair.poll(Client).is_some() {}
+    while pair.poll(Server).is_some() {}
+
+    let s = pair.streams(Server).open(Dir::Uni).unwrap();
+    pair.send_stream(Server, s).write(b"sent as the path died")?;
+    pair.send_stream(Server, s).finish()?;
+    // Path 0 carries it and loses it.
+    pair.blackhole_step(false, true);
+
+    pair.routes.as_basic_mut().passive_migration(Client);
+    pair.handle_network_change(Client, None);
+
+    assert!(
+        data_beats_discard(&mut pair, Client, s),
+        "the data waited for the dead path's discard"
+    );
+    Ok(())
+}
+
 /// With two paths open and a selective hint, only the non-recoverable path gets replaced.
 /// The recoverable path is kept and pinged for liveness.
 #[test]
