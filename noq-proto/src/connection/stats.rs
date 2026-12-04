@@ -267,6 +267,13 @@ pub struct PathStats {
     ///
     /// This does not count bytes for ACK-only (non-ack-eliciting, non-padded) packets.
     pub lost_bytes: u64,
+    /// The packets declared lost on this path that were acknowledged after all.
+    ///
+    /// These are also counted by [`Self::lost_packets`]: a packet that arrived
+    /// late, or out of order, was declared lost before its acknowledgement
+    /// came. Counted while a lost packet is still remembered, about two probe
+    /// timeouts after it was sent. (idfon fork, 2026-12-04.)
+    pub spurious_lost_packets: u64,
     /// The number of PLPMTUD probe packets sent on this path.
     ///
     /// These are also counted by [`Self::sent_packets`] and [`Self::sent_bytes`].
@@ -339,6 +346,7 @@ impl core::ops::Add<PathStats> for ConnectionStats {
             sent_bytes,
             lost_packets,
             lost_bytes,
+            spurious_lost_packets: _,
             sent_plpmtud_probes: _,
             lost_plpmtud_probes: _,
             black_holes_detected: _,
@@ -377,6 +385,7 @@ impl core::ops::AddAssign<PathStats> for ConnectionStats {
             sent_bytes: path_sent_bytes,
             lost_packets: path_lost_packets,
             lost_bytes: path_lost_bytes,
+            spurious_lost_packets: _,
             sent_plpmtud_probes: _,
             lost_plpmtud_probes: _,
             black_holes_detected: _,
