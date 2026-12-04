@@ -2910,3 +2910,34 @@ fn regression_discarded_path_stats_are_up_to_date() -> TestResult {
 
     Ok(())
 }
+
+/// A packet that arrives after later ones is declared lost and then acknowledged: the
+/// path counts it as a spurious loss too, so a reader can tell reordering from loss.
+/// (idfon fork, 2026-12-04.)
+#[test]
+fn a_reordered_packet_counts_as_a_spurious_loss() -> TestResult {
+    let _guard = subscribe();
+    let mut pair = ConnPair::builder()
+        .with_latency(Duration::from_millis(10))
+        .connect();
+    pair.drive();
+    while pair.poll(Client).is_some() {}
+    while pair.poll(Server).is_some() {}
+
+    let s = pair.streams(Client).open(Dir::Uni).unwrap();
+    pair.send_stream(Client, s).write(b"first")?;
+    pair.drive_client();
+    for _ in 0..6 {
+        pair.time += Duration::from_millis(1);
+        pair.send_stream(Client, s).write(&[0; 1000])?;
+        pair.drive_client();
+    }
+    // The first packet arrives last.
+    pair.reorder_inbound(Server);
+    pair.drive();
+
+    let stats = pair.path_stats(Client, PathId::ZERO).unwrap();
+    assert!(stats.lost_packets >= 1, "{stats:?}");
+    assert_eq!(stats.spurious_lost_packets, stats.lost_packets, "{stats:?}");
+    Ok(())
+}
