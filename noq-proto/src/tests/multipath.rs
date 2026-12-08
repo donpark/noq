@@ -670,6 +670,46 @@ fn open_path_ensure_after_abandon() -> TestResult {
     Ok(())
 }
 
+/// A long-lived connection that keeps opening and discarding paths keeps no endpoint state
+/// for the discarded ones: each path's local CIDs go with it.
+#[test]
+fn discarded_paths_leave_no_local_cids() -> TestResult {
+    let _guard = subscribe();
+    let mut pair = ConnPair::builder().enable_multipath().connect();
+    let mut second_client_addr = pair.routes.as_basic().client_addr;
+    let mut second_server_addr = pair.routes.as_basic().server_addr;
+    second_client_addr.set_port(second_client_addr.port() + 1);
+    second_server_addr.set_port(second_server_addr.port() + 1);
+    pair.routes = ManyToManyRouting::simple_symmetric(
+        [pair.routes.as_basic().client_addr, second_client_addr],
+        [pair.routes.as_basic().server_addr, second_server_addr],
+    )
+    .into();
+    let second_path = FourTuple {
+        local_ip: Some(second_client_addr.ip()),
+        remote: second_server_addr,
+    };
+
+    let mut first = None;
+    for round in 0..20 {
+        let (path_id, existed) =
+            pair.open_path_ensure(Client, second_path, PathStatus::Available)?;
+        assert!(!existed, "round {round}: path still open");
+        pair.drive();
+        pair.close_path(Client, path_id, 0u8.into())?;
+        pair.drive();
+        pair.drive();
+        while pair.poll(Client).is_some() {}
+        while pair.poll(Server).is_some() {}
+        let held = (pair.local_cid_paths(Client), pair.local_cid_paths(Server));
+        match first {
+            None => first = Some(held),
+            Some(first) => assert_eq!(held, first, "round {round}"),
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn close_path() -> TestResult {
     let _guard = subscribe();

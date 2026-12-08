@@ -115,8 +115,8 @@ impl Endpoint {
                 }
             }
             RetireConnectionId(now, path_id, seq, allow_more_cids) => {
-                if let Some(cid) = self.connections[ch]
-                    .local_cids
+                let local_cids = &mut self.connections[ch].local_cids;
+                if let Some(cid) = local_cids
                     .get_mut(&path_id)
                     .and_then(|pcid| pcid.cids.remove(&seq))
                 {
@@ -124,6 +124,16 @@ impl Endpoint {
                     self.index.retire(cid);
                     if allow_more_cids {
                         return Some(self.send_new_identifiers(path_id, now, ch, 1));
+                    }
+                    // A path that gets no more CIDs is abandoned (a retirement on an open
+                    // path always allows a replacement while its last CID goes), and path
+                    // ids are never reused: forget it once its last CID is retired, or a
+                    // long-lived connection that churns paths keeps every one it ever had.
+                    if local_cids
+                        .get(&path_id)
+                        .is_some_and(|pcid| pcid.cids.is_empty())
+                    {
+                        local_cids.remove(&path_id);
                     }
                 }
             }
@@ -967,6 +977,12 @@ impl Endpoint {
     #[cfg(test)]
     pub(crate) fn known_cids(&self) -> usize {
         self.index.connection_ids.len()
+    }
+
+    /// The paths `ch` holds local CID state for.
+    #[cfg(test)]
+    pub(crate) fn local_cid_paths(&self, ch: ConnectionHandle) -> usize {
+        self.connections[ch].local_cids.len()
     }
 
     /// Whether we've used up 3/4 of the available CID space

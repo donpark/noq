@@ -783,6 +783,14 @@ impl ConnPair {
         }
     }
 
+    /// The paths `side`'s endpoint holds local CID state for, for this connection.
+    pub(super) fn local_cid_paths(&self, side: Side) -> usize {
+        match side {
+            Side::Client => self.pair.client.endpoint.local_cid_paths(self.client_ch),
+            Side::Server => self.pair.server.endpoint.local_cid_paths(self.server_ch),
+        }
+    }
+
     pub(super) fn conn_mut(&mut self, side: Side) -> &mut Connection {
         match side {
             Side::Client => self
